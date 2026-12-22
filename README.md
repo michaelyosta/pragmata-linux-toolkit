@@ -1,0 +1,91 @@
+# PRAGMATA Linux Toolkit (Launcher Fixes + Native 27-Feature Trainer)
+
+Переносимый набор скриптов и нативный Linux-трейнер для **PRAGMATA** под Linux (Proton + REFramework + Wayland/GTK4).  
+Достаточно скачать репозиторий, положить файлы в папку с игрой (или запустить `./install.sh`), один раз выполнить `./setup.sh` — и можно играть.
+
+---
+
+## Какие проблемы запуска на Linux решает этот набор
+
+1. **Краш `steam.exe` (`steamclient_main.c:375` — `Assertion failed: !status`)** при запуске вне контейнера Steam Runtime:
+   - Запуск выполняется напрямую через `proton runinprefix` без обёртки `steam.exe` / `lsteamclient`.
+2. **Ошибка `RE ENGINE - Aborted: AtomicInt64OnDescriptorHeapResourceSupported`** (часто на NVIDIA GTX 10-й серии и при запуске через `runinprefix`):
+   - В режиме `runinprefix` Proton не подставляет переопределения DLL и не копирует `vkd3d-proton` / `DXVK` в свежий префикс, из-за чего Wine грузит встроенный старый `libvkd3d-1.dll`.
+   - [run_pragmata.sh](run_pragmata.sh) сам создаёт префикс, копирует актуальные DLL `vkd3d-proton`, `DXVK` и `NVAPI` (для NVIDIA) из вашего Proton и выставляет правильные `WINEDLLOVERRIDES`.
+3. **Неправильный выбор видеокарты в системах с двумя GPU** (например, GTX 1080 + GTX 1050):
+   - Автоматически выбирает дискретную карту с наибольшим объёмом VRAM (или позволяет задать карту вручную через `PRAGMATA_GPU`).
+4. **Кириллица и пробелы в пути к игре (`Загрузки` → `Р—Р°РіСЂСѓР·РєРё`)**:
+   - REFramework под Wine с русской локалью портит не-ASCII пути и перестаёт видеть скрипты в `reframework/autorun/`.
+   - Лаунчер автоматически маппит чистый ASCII-диск `G:` (`pfx/dosdevices/g:`) на папку игры и запускает `G:\PRAGMATA.exe`.
+5. **Зависание на логотипе CAPCOM (`REFramework is currently initializing...`)**:
+   - Старые сборки `dinput8.dll` (например, встроенные в сторонние Windows-трейнеры) уходят в цикл переподключения D3D12.
+   - [setup.sh](setup.sh) автоматически скачивает свежий официальный **REFramework nightly** (`praydog/REFramework-nightly`) и выставляет `REFrameworkConfig_MenuOpen=false`, чтобы оверлей не перехватывал мышь/клавиатуру при старте.
+6. **Нерабочие глобальные хоткеи и конфликт фокуса Windows-трейнеров под Wayland**:
+   - Вместо внешнего Windows `.exe` под Wine используется **Lua-ядро внутри движка RE Engine** (`reframework/autorun/pragmata_linux_trainer.lua`) + **нативное Linux-окно на GTK4 / Libadwaita** (`pragmata_trainer_gtk.py`), синхронизированные через атомарный JSON IPC. Никаких прав `root` / `ptrace` и конфликтов фокуса с игрой.
+
+---
+
+## Быстрый старт (Quick Start)
+
+### Вариант 1: Положить файлы прямо в папку с игрой (Drop-in)
+1. Скачайте архив репозитория (Code → Download ZIP) и распакуйте его содержимое в корневую папку **PRAGMATA** (туда, где лежит `PRAGMATA.exe`).
+2. Один раз выполните первичную настройку (скачает свежий `dinput8.dll` от REFramework и проверит зависимости):
+   ```bash
+   chmod +x setup.sh run_pragmata.sh run_pragmata_with_trainer.sh pragmata_trainer_gtk.py
+   ./setup.sh
+   ```
+3. Запускайте игру вместе с нативным Linux-трейнером:
+   ```bash
+   ./run_pragmata_with_trainer.sh
+   ```
+   *(Или только игру со встроенным меню на `Insert`: `./run_pragmata.sh`.)*
+
+### Вариант 2: Установка через `git clone`
+```bash
+git clone https://github.com/michaelyosta/pragmata-linux-toolkit.git
+cd pragmata-linux-toolkit
+./install.sh "/путь/к/папке/PRAGMATA"
+```
+После этого в папке игры появятся все скрипты и установится свежий REFramework — запускайте `./run_pragmata_with_trainer.sh`.
+
+---
+
+## Требования
+
+- **Steam** (нативный, Snap или Flatpak) с установленным **Proton - Experimental** (или **GE-Proton** / Proton 9+).
+- `curl`, `unzip`, `python3`.
+- Для нативного Linux-окна трейнера — **GTK4 + Libadwaita** (если их не ставить, игра и встроенное меню по клавише `Insert` всё равно будут работать):
+  - **Ubuntu / Debian:** `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1`
+  - **Fedora:** `sudo dnf install python3-gobject gtk4 libadwaita`
+  - **Arch / SteamOS:** `sudo pacman -S python-gobject gtk4 libadwaita`
+
+---
+
+## Возможности трейнера (все 27 функций)
+
+Доступны **одновременно** в нативном окне **PRAGMATA Linux Trainer (GTK4)** и во внутриигровом оверлее **REFramework** (`Insert` → `Script Generated UI` → `PRAGMATA Linux Trainer`), с живой двусторонней синхронизацией и телеметрией (HP, трастер, шкала взлома, картриджи, ресурсы):
+
+| Раздел | Функции |
+|---|---|
+| **Бой и выживание** | 1. God Mode / Игнорировать удары • 2. Бесконечное здоровье (HP) • 3. Бесконечный трастер • 4. Максимальная шкала взлома • 5. Бесконечные картриджи ремонта (+ кнопка пополнения) |
+| **Оружие** | 6. Бесконечные патроны • 7. Без отдачи (No Recoil) • 8. Скорострельность и быстрая перезарядка (Rapid Fire) |
+| **Взлом, урон и защита** | 9. Бесконечное время взлома • 10. Супер-урон взлома • 11. Множитель урона взлома • 12. Супер-урон / One Hit Kill • 13. Множитель урона оружия • 14. Множитель защиты |
+| **Характеристики, таймеры и скорость** | 15. Изменить / зафиксировать Max HP • 16. Изменить / зафиксировать Max Thrust • 17. Заморозить таймер головоломок • 18. Заморозить таймер тренировок/миссий • 19. Скорость игры (Game Speed) |
+| **Ресурсы и валюты** | 20–21. Луноволокно (Lunafilament) — задать / множитель • 22–23. Компоненты для улучшения (Upgrade Components) — задать / множитель • 24–25. Чистый лунит (Pure Lunum) — задать / множитель • 26–27. Жетон Кубика (Cabin Coins) — задать / множитель |
+
+---
+
+## Переменные окружения (опционально)
+
+- `PROTON_PATH=/path/to/proton` — указать конкретную сборку Proton или GE-Proton вручную.
+- `STEAM_COMPAT_DATA_PATH=/path/to/prefix` — задать свой путь к префиксу Wine/Proton (по умолчанию `~/.local/share/proton-prefixes/pragmata`).
+- `PRAGMATA_GPU="NVIDIA GeForce ..."` — принудительно выбрать видеокарту для `vkd3d-proton` и `DXVK`.
+- `./run_pragmata.sh --dry-run` — проверить автоопределение Steam, Proton, GPU и префикса без запуска игры.
+- `./setup.sh --force-reframework` — обновить `dinput8.dll` до самого свежего REFramework nightly.
+
+---
+
+## Примечание
+
+- Бинарный файл `dinput8.dll` (REFramework) не хранится в репозитории — `./setup.sh` скачивает его напрямую из официальных релизов [praydog/REFramework-nightly](https://github.com/praydog/REFramework-nightly/releases).
+- Трейнер предназначен исключительно для одиночной игры (single-player). Лицензия кода в репозитории: **MIT**.

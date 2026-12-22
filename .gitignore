@@ -1,0 +1,20 @@
+# Runtime & downloaded third-party binaries
+dinput8.dll
+dinput8.dll.bak
+_storage_/
+re2_framework_log.txt
+re2_fw_config.txt
+reframework_accessed_files.txt
+reframework_faulty_files.txt
+reframework_loose_files.txt
+reframework/data/
+reframework/fonts/
+reframework/plugins/
+
+# Python / OS artifacts
+__pycache__/
+*.pyc
+*.pyo
+.DS_Store
+*.log
+*.tmp
