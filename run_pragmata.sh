@@ -166,12 +166,20 @@ elif [[ "$HAS_NVIDIA" -eq 1 ]] && command -v nvidia-smi >/dev/null 2>&1; then
     fi
 fi
 
-# 5. DLL overrides (vkd3d-proton + DXVK + NVAPI on NVIDIA + REFramework dinput8)
+# 5. DLL overrides + Linux GPU/shader performance tuning
 DLL_OVERRIDES="d3d12=n;d3d12core=n;dxgi=n;d3d11=n;d3d10core=n;d3d9=n;dinput8=n,b"
 if [[ "$HAS_NVIDIA" -eq 1 ]]; then
     DLL_OVERRIDES="${DLL_OVERRIDES};nvapi64=n;nvofapi64=n;nvapi=n;nvcuda=b"
     export DXVK_ENABLE_NVAPI="${DXVK_ENABLE_NVAPI:-1}"
+    # Prevent NVIDIA driver from evicting PRAGMATA's large DX12/Vulkan shader cache
+    export __GL_SHADER_DISK_CACHE="${__GL_SHADER_DISK_CACHE:-1}"
+    export __GL_SHADER_DISK_CACHE_SKIP_CLEANUP="${__GL_SHADER_DISK_CACHE_SKIP_CLEANUP:-1}"
+    export __GL_SHADER_DISK_CACHE_SIZE="${__GL_SHADER_DISK_CACHE_SIZE:-10737418240}"
+    export __GL_THREADED_OPTIMIZATIONS="${__GL_THREADED_OPTIMIZATIONS:-1}"
 fi
+export VKD3D_SHADER_CACHE_PATH="${VKD3D_SHADER_CACHE_PATH:-${STEAM_COMPAT_DATA_PATH}/vkd3d-cache}"
+mkdir -p "$VKD3D_SHADER_CACHE_PATH"
+
 if [[ -n "${WINEDLLOVERRIDES:-}" ]]; then
     export WINEDLLOVERRIDES="${DLL_OVERRIDES};${WINEDLLOVERRIDES}"
 else
@@ -268,8 +276,18 @@ if [[ -f "$GAME_DIR/reframework/autorun/pragmata_linux_trainer.lua" ]]; then
     [[ -f "$GAME_DIR/reframework/data/pragmata_trainer_config.json" ]] || printf '{}\n' > "$GAME_DIR/reframework/data/pragmata_trainer_config.json"
 fi
 
+if [[ "${PRAGMATA_DISABLE_WINE_DETECTION:-0}" == "1" ]]; then
+    EXTRA_ARGS+=("/WineDetectionEnabled:False")
+fi
+
+LAUNCH_PREFIX=()
+if [[ "${PRAGMATA_NO_GAMEMODE:-0}" != "1" ]] && command -v gamemoderun >/dev/null 2>&1; then
+    LAUNCH_PREFIX=(gamemoderun)
+fi
+
 log "Launching PRAGMATA via: $PROTON"
 [[ -n "${VKD3D_FILTER_DEVICE_NAME:-}" ]] && log "Selected GPU: $VKD3D_FILTER_DEVICE_NAME"
+[[ "${#LAUNCH_PREFIX[@]}" -gt 0 ]] && log "GameMode: enabled (gamemoderun)"
 
 cd "$GAME_DIR"
-exec "$PROTON" runinprefix "G:\\PRAGMATA.exe" "${EXTRA_ARGS[@]}"
+exec "${LAUNCH_PREFIX[@]}" "$PROTON" runinprefix "G:\\PRAGMATA.exe" "${EXTRA_ARGS[@]}"

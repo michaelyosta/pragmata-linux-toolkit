@@ -80,8 +80,16 @@ cd pragmata-linux-toolkit
 - `PROTON_PATH=/path/to/proton` — указать конкретную сборку Proton или GE-Proton вручную.
 - `STEAM_COMPAT_DATA_PATH=/path/to/prefix` — задать свой путь к префиксу Wine/Proton (по умолчанию `~/.local/share/proton-prefixes/pragmata`).
 - `PRAGMATA_GPU="NVIDIA GeForce ..."` — принудительно выбрать видеокарту для `vkd3d-proton` и `DXVK`.
+- `PRAGMATA_NO_GAMEMODE=1` — отключить автоматический запуск через `gamemoderun` (включён по умолчанию, если установлен `gamemode`).
+- `PRAGMATA_DISABLE_WINE_DETECTION=1` — передать игре `/WineDetectionEnabled:False` (актуально для RTX-карт, если заблокированы Ray Tracing / Path Tracing; на GTX 10xx включать не нужно).
 - `./run_pragmata.sh --dry-run` — проверить автоопределение Steam, Proton, GPU и префикса без запуска игры.
 - `./setup.sh --force-reframework` — обновить `dinput8.dll` до самого свежего REFramework nightly.
+
+### Почему настройки графики могут быть заблокированы в меню?
+- **Настройки качества** (`Texture Quality`, `Mesh Quality`, `Shadow Quality`, `Global Illumination`, `Effects Quality`, `Hair Quality`, `Video Quality`) имеют флаг `onlyTitle=true` — в RE Engine их можно менять **только из главного меню (Title Screen)** до загрузки сохранения, а во время паузы в игре они серые.
+- **Anti-Aliasing** и **Dynamic Resolution** блокируются, пока включён апскейлер (`FSR1` / `FSR3` / `DLSS`).
+- **Ray Tracing / Path Tracing / DLSS** недоступны на видеокартах без RT/Tensor-ядер (например, GTX 10-й серии) — для них оптимальнее всего `UpscalingAlgorithm=FSR3` (`Quality`) + `StrandHair=HairCard`.
+- Лаунчер автоматически включает увеличенный дисковый кеш шейдеров NVIDIA (10 ГБ) и постоянный `VKD3D_SHADER_CACHE_PATH` для снижения статтеров.
 
 ---
 
