@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
-# Portable Linux launcher for PRAGMATA via Steam Proton + REFramework.
+# Portable Linux launcher for PRAGMATA via GE-Proton / Steam Proton + REFramework.
 # Fixes:
 #   1. Standalone steam.exe / lsteamclient assertion crash (uses `proton runinprefix`)
 #   2. Missing vkd3d-proton / DXVK DLLs & overrides in runinprefix mode
 #      (fixes "AtomicInt64OnDescriptorHeapResourceSupported" on GTX 10xx & others)
-#   3. Multi-GPU mis-selection (automatically picks the highest-VRAM GPU if >1 NVIDIA GPU)
-#   4. Non-ASCII / Cyrillic path mojibake in REFramework (maps ASCII drive G: -> game dir)
-#   5. Automatic dinput8=n,b override so REFramework & Lua trainer load cleanly
+#   3. SMPTE TV color bars on all intro/title/in-game video screens:
+#      Official Valve Proton strips H.264 decoding from libavcodec.so.58 and replaces
+#      H.264 streams with blank.mkv (color bars) outside Steam's transcoded media cache.
+#      Automatically prefers GE-Proton (full FFmpeg H.264/HEVC/AAC decoding) and wires
+#      fallback Steam/SLR codec libs if only official Proton is installed.
+#   4. Multi-GPU mis-selection (automatically picks the highest-VRAM GPU if >1 NVIDIA GPU)
+#   5. Non-ASCII / Cyrillic path mojibake in REFramework (maps ASCII drive G: -> game dir)
+#   6. Automatic dinput8=n,b override so REFramework & Lua trainer load cleanly
 set -euo pipefail
 
 GAME_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -90,32 +95,43 @@ detect_proton() {
         mapfile -t libs < <(collect_steam_libraries "$STEAM_DIR" | awk '!seen[$0]++')
     fi
 
-    # Preference 1: Proton - Experimental (best modern vkd3d-proton support)
+    # Preference 1: Newest GE-Proton in compatibilitytools.d
+    # (GE-Proton bundles full FFmpeg with H.264/HEVC/AAC decoders so intro videos and
+    #  in-game screens play properly instead of Valve's SMPTE color-bar placeholder)
+    local compat_dirs=(
+        "${STEAM_DIR}/compatibilitytools.d"
+        "${HOME}/.local/share/Steam/compatibilitytools.d"
+        "${HOME}/.steam/root/compatibilitytools.d"
+        "${HOME}/snap/steam/common/.local/share/Steam/compatibilitytools.d"
+        "${HOME}/.var/app/com.valvesoftware.Steam/.local/share/Steam/compatibilitytools.d"
+        "/usr/share/steam/compatibilitytools.d"
+    )
+    local ge_candidates=()
+    for cd_dir in "${compat_dirs[@]}"; do
+        [[ -d "$cd_dir" ]] || continue
+        while IFS= read -r p; do
+            [[ -x "$p" ]] && ge_candidates+=("$p")
+        done < <(find "$cd_dir" -maxdepth 2 -name "proton" -type f 2>/dev/null)
+    done
+    if [[ "${#ge_candidates[@]}" -gt 0 ]]; then
+        local ge_best=""
+        # Prefer GE-Proton builds first, sorted by version
+        ge_best="$(printf '%s\n' "${ge_candidates[@]}" | awk '!seen[$0]++' | grep -i 'GE-Proton' | sort -V | tail -n1 || true)"
+        [[ -z "$ge_best" ]] && ge_best="$(printf '%s\n' "${ge_candidates[@]}" | awk '!seen[$0]++' | sort -V | tail -n1 || true)"
+        if [[ -n "$ge_best" ]]; then
+            printf '%s\n' "$ge_best"
+            return 0
+        fi
+    fi
+
+    # Preference 2: Proton - Experimental (best official vkd3d-proton support;
+    # note: official Valve Proton strips H.264 decoding outside Steam transcoded cache)
     for lib in "${libs[@]}"; do
         if [[ -x "$lib/steamapps/common/Proton - Experimental/proton" ]]; then
             printf '%s\n' "$lib/steamapps/common/Proton - Experimental/proton"
             return 0
         fi
     done
-
-    # Preference 2: Newest GE-Proton in compatibilitytools.d
-    local compat_dirs=(
-        "${STEAM_DIR}/compatibilitytools.d"
-        "${HOME}/.local/share/Steam/compatibilitytools.d"
-        "${HOME}/.steam/root/compatibilitytools.d"
-        "/usr/share/steam/compatibilitytools.d"
-    )
-    local ge_best=""
-    for cd_dir in "${compat_dirs[@]}"; do
-        [[ -d "$cd_dir" ]] || continue
-        while IFS= read -r p; do
-            [[ -x "$p" ]] && ge_best="$p"
-        done < <(find "$cd_dir" -maxdepth 2 -name "proton" -type f 2>/dev/null | sort -V)
-    done
-    if [[ -n "$ge_best" ]]; then
-        printf '%s\n' "$ge_best"
-        return 0
-    fi
 
     # Preference 3: Highest numbered official Proton (11, 10, 9, ...)
     local best_official=""
@@ -241,6 +257,8 @@ ensure_prefix_ready() {
         if [[ "$HAS_NVIDIA" -eq 1 ]]; then
             copy_proton_dll_set "nvapi" nvapi64.dll nvofapi64.dll nvapi.dll
         fi
+        # Clear stale GStreamer plugin registry whenever Proton build changes
+        rm -rf "$STEAM_COMPAT_DATA_PATH/gstreamer-1.0"
         printf '%s\n' "$wanted_sig" > "$stamp"
     fi
 
@@ -249,11 +267,55 @@ ensure_prefix_ready() {
     ln -sfn "$GAME_DIR" "$pfx/dosdevices/g:"
 }
 
+# 7b. Media codec wiring for official Proton builds (GE-Proton bundles its own full FFmpeg)
+HAS_BUNDLED_FFMPEG=0
+if [[ -n "$(find "$PROTON_DIR/files/lib" "$PROTON_DIR/files/lib64" -maxdepth 2 -name 'libavcodec.so*' 2>/dev/null | head -n1)" ]]; then
+    HAS_BUNDLED_FFMPEG=1
+fi
+
+setup_fallback_codec_libs() {
+    [[ "$HAS_BUNDLED_FFMPEG" -eq 1 ]] && return 0
+    local extra_ld=()
+    if [[ -n "$STEAM_DIR" ]]; then
+        [[ -d "$STEAM_DIR/ubuntu12_64/video" ]] && extra_ld+=("$STEAM_DIR/ubuntu12_64/video")
+        [[ -d "$STEAM_DIR/ubuntu12_32/video" ]] && extra_ld+=("$STEAM_DIR/ubuntu12_32/video")
+    fi
+
+    # Symlink isolated libvpx/libtheora from SteamLinuxRuntime (never libc.so.6!)
+    # so official Proton's libgstvpx.so / libgsttheora.so load cleanly outside Steam container
+    local slr_lib=""
+    if [[ -n "$STEAM_DIR" ]]; then
+        slr_lib="$(ls -d \
+            "$STEAM_DIR/steamapps/common/SteamLinuxRuntime_4"/steamrt4_platform_*/files/lib/x86_64-linux-gnu \
+            "$STEAM_DIR/steamapps/common/SteamLinuxRuntime_sniper"/sniper_platform_*/files/lib/x86_64-linux-gnu \
+            2>/dev/null | head -n1 || true)"
+    fi
+    if [[ -n "$slr_lib" && -d "$slr_lib" ]]; then
+        local codec_dir="$STEAM_COMPAT_DATA_PATH/codec-libs/x86_64"
+        mkdir -p "$codec_dir"
+        for soname in libvpx.so.9 libvpx.so.6 libtheoradec.so.1 libtheoraenc.so.1; do
+            local match
+            match="$(ls "$slr_lib"/${soname}* 2>/dev/null | head -n1 || true)"
+            if [[ -n "$match" ]]; then
+                ln -sfn "$(readlink -f "$match")" "$codec_dir/$soname"
+            fi
+        done
+        extra_ld+=("$codec_dir")
+    fi
+
+    if [[ "${#extra_ld[@]}" -gt 0 ]]; then
+        local joined
+        joined="$(IFS=:; echo "${extra_ld[*]}")"
+        export LD_LIBRARY_PATH="${joined}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+    fi
+}
+
 if [[ "$DRY_RUN" -eq 1 ]]; then
     log "DRY RUN summary:"
     log "  GAME_DIR  = $GAME_DIR"
     log "  STEAM_DIR = ${STEAM_DIR:-<none>}"
     log "  PROTON    = $PROTON"
+    log "  FFMPEG    = $([[ "$HAS_BUNDLED_FFMPEG" -eq 1 ]] && echo "bundled (full H.264/HEVC codecs)" || echo "Steam fallback (install GE-Proton via ./setup.sh for H.264 videos)")"
     log "  PREFIX    = $STEAM_COMPAT_DATA_PATH"
     log "  NVIDIA    = $HAS_NVIDIA"
     log "  GPU_FILTER= ${VKD3D_FILTER_DEVICE_NAME:-<auto>}"
@@ -263,6 +325,12 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
 fi
 
 ensure_prefix_ready
+setup_fallback_codec_libs
+
+if [[ "$HAS_BUNDLED_FFMPEG" -eq 0 ]]; then
+    log "NOTE: Using official Valve Proton without bundled H.264 codecs — in-game videos/screens may show color bars."
+    log "      Run ./setup.sh to install GE-Proton automatically for full video playback."
+fi
 
 if [[ "$INIT_ONLY" -eq 1 ]]; then
     log "Prefix ready at: $STEAM_COMPAT_DATA_PATH"

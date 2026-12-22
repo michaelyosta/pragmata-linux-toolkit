@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # First-time portable setup for PRAGMATA Linux Toolkit:
 # - Checks Steam/Proton & GTK4/Libadwaita dependencies
+# - Installs latest official GE-Proton (fixes SMPTE color bars on all H.264 videos/screens)
 # - Downloads latest official praydog/REFramework-nightly dinput8.dll
 # - Initializes re2_fw_config.txt (MenuOpen=false) & trainer data files
 set -euo pipefail
@@ -9,6 +10,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 GAME_DIR="$SCRIPT_DIR"
 FORCE_REF=0
 SKIP_REF=0
+FORCE_PROTON=0
+SKIP_PROTON=0
 CHECK_ONLY=0
 
 while [[ $# -gt 0 ]]; do
@@ -16,11 +19,15 @@ while [[ $# -gt 0 ]]; do
         --dir) GAME_DIR="$(readlink -f "$2")"; shift 2 ;;
         --force-reframework) FORCE_REF=1; shift ;;
         --skip-reframework) SKIP_REF=1; shift ;;
+        --force-proton) FORCE_PROTON=1; shift ;;
+        --skip-proton) SKIP_PROTON=1; shift ;;
         --check-only) CHECK_ONLY=1; shift ;;
         -h|--help)
             cat <<'EOF'
 Usage: ./setup.sh [options]
   --dir <path>           Path to PRAGMATA game folder (default: script directory)
+  --force-proton         Force re-download latest GE-Proton into Steam compatibilitytools.d
+  --skip-proton          Skip installing GE-Proton (note: official Proton shows color bars on H.264 videos)
   --force-reframework    Force re-download latest REFramework nightly dinput8.dll
   --skip-reframework     Skip downloading REFramework
   --check-only           Only check dependencies without downloading/modifying files
@@ -46,13 +53,58 @@ else
 fi
 
 # 1. Check required CLI tools
-for tool in curl unzip python3; do
+for tool in curl unzip tar python3; do
     if command -v "$tool" >/dev/null 2>&1; then
         ok "Found $tool"
     else
         err "Missing required tool: $tool"
     fi
 done
+
+detect_steam_dir() {
+    if [[ -n "${STEAM_COMPAT_CLIENT_INSTALL_PATH:-}" && -d "${STEAM_COMPAT_CLIENT_INSTALL_PATH}" ]]; then
+        printf '%s\n' "$STEAM_COMPAT_CLIENT_INSTALL_PATH"
+        return 0
+    fi
+    local candidates=(
+        "${HOME}/.local/share/Steam"
+        "${HOME}/.steam/steam"
+        "${HOME}/.steam/root"
+        "${HOME}/snap/steam/common/.local/share/Steam"
+        "${HOME}/.var/app/com.valvesoftware.Steam/.local/share/Steam"
+    )
+    for d in "${candidates[@]}"; do
+        if [[ -d "$d/steamapps" ]]; then
+            readlink -f "$d"
+            return 0
+        fi
+    done
+    return 1
+}
+
+find_ge_proton() {
+    local steam_dir="$1"
+    local compat_dirs=(
+        "${steam_dir}/compatibilitytools.d"
+        "${HOME}/.local/share/Steam/compatibilitytools.d"
+        "${HOME}/.steam/root/compatibilitytools.d"
+        "${HOME}/snap/steam/common/.local/share/Steam/compatibilitytools.d"
+        "${HOME}/.var/app/com.valvesoftware.Steam/.local/share/Steam/compatibilitytools.d"
+        "/usr/share/steam/compatibilitytools.d"
+    )
+    local found=()
+    for cd_dir in "${compat_dirs[@]}"; do
+        [[ -d "$cd_dir" ]] || continue
+        while IFS= read -r p; do
+            [[ -x "$p" ]] && found+=("$p")
+        done < <(find "$cd_dir" -maxdepth 2 -path '*GE-Proton*/proton' -type f 2>/dev/null)
+    done
+    if [[ "${#found[@]}" -gt 0 ]]; then
+        printf '%s\n' "${found[@]}" | sort -V | tail -n1
+        return 0
+    fi
+    return 1
+}
 
 # 2. Check GTK4 + Libadwaita for native Linux GUI
 if python3 -c 'import gi; gi.require_version("Gtk","4.0"); gi.require_version("Adw","1"); from gi.repository import Gtk, Adw' 2>/dev/null; then
@@ -76,6 +128,54 @@ fi
 
 if [[ "$CHECK_ONLY" -eq 1 ]]; then
     exit 0
+fi
+
+# 3b. Install latest official GE-Proton if missing (fixes H.264 SMPTE color bars on all videos/screens)
+if [[ "$SKIP_PROTON" -eq 0 ]]; then
+    STEAM_DIR="$(detect_steam_dir || true)"
+    EXISTING_GE="$(find_ge_proton "${STEAM_DIR:-}" || true)"
+    if [[ -n "$EXISTING_GE" && "$FORCE_PROTON" -eq 0 ]]; then
+        ok "GE-Proton already installed: $(dirname "$EXISTING_GE") (use --force-proton to update)"
+    else
+        COMPAT_DIR="${STEAM_DIR:-${HOME}/.local/share/Steam}/compatibilitytools.d"
+        mkdir -p "$COMPAT_DIR"
+        log "Fetching latest GE-Proton release from github.com/GloriousEggroll/proton-ge-custom ..."
+        GE_META="$(curl -fsSL "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest" | python3 -c '
+import sys, json
+r = json.load(sys.stdin)
+tag = r.get("tag_name", "")
+tar_url = ""
+sha_url = ""
+for a in r.get("assets", []):
+    n = a.get("name", "")
+    if n.endswith("-x86_64.tar.gz") or (n == f"{tag}.tar.gz" and not tar_url):
+        tar_url = a["browser_download_url"]
+    elif n.endswith("-x86_64.sha512sum") or (n == f"{tag}.sha512sum" and not sha_url):
+        sha_url = a["browser_download_url"]
+print(f"{tag}|{tar_url}|{sha_url}")
+')"
+        IFS='|' read -r GE_TAG GE_TAR_URL GE_SHA_URL <<< "$GE_META"
+        if [[ -z "$GE_TAG" || -z "$GE_TAR_URL" ]]; then
+            warn "Could not resolve latest GE-Proton release URL — install manually from https://github.com/GloriousEggroll/proton-ge-custom/releases"
+        else
+            GE_TMP="$(mktemp -d)"
+            TAR_NAME="$(basename "$GE_TAR_URL")"
+            log "Downloading $GE_TAG ($TAR_NAME) ..."
+            curl -fL --progress-bar "$GE_TAR_URL" -o "$GE_TMP/$TAR_NAME"
+            if [[ -n "$GE_SHA_URL" ]]; then
+                SHA_NAME="$(basename "$GE_SHA_URL")"
+                curl -fsSL "$GE_SHA_URL" -o "$GE_TMP/$SHA_NAME"
+                if command -v sha512sum >/dev/null 2>&1; then
+                    log "Verifying SHA512 checksum..."
+                    (cd "$GE_TMP" && sha512sum -c "$SHA_NAME")
+                fi
+            fi
+            log "Extracting $GE_TAG to $COMPAT_DIR ..."
+            tar -xzf "$GE_TMP/$TAR_NAME" -C "$COMPAT_DIR"
+            rm -rf "$GE_TMP"
+            ok "Installed $GE_TAG into $COMPAT_DIR (full H.264/HEVC/AAC video decoding enabled)"
+        fi
+    fi
 fi
 
 # 4. Download latest official REFramework nightly dinput8.dll

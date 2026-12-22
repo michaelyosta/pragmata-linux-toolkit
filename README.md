@@ -12,15 +12,18 @@
 2. **Ошибка `RE ENGINE - Aborted: AtomicInt64OnDescriptorHeapResourceSupported`** (часто на NVIDIA GTX 10-й серии и при запуске через `runinprefix`):
    - В режиме `runinprefix` Proton не подставляет переопределения DLL и не копирует `vkd3d-proton` / `DXVK` в свежий префикс, из-за чего Wine грузит встроенный старый `libvkd3d-1.dll`.
    - [run_pragmata.sh](run_pragmata.sh) сам создаёт префикс, копирует актуальные DLL `vkd3d-proton`, `DXVK` и `NVAPI` (для NVIDIA) из вашего Proton и выставляет правильные `WINEDLLOVERRIDES`.
-3. **Неправильный выбор видеокарты в системах с двумя GPU** (например, GTX 1080 + GTX 1050):
+3. **«Телевизионные» цветные полосы (SMPTE) на всех заставках, титульном экране и мониторах внутри игры**:
+   - Официальный `Proton - Experimental` от Valve намеренно отключает декодирование H.264 в `libavcodec.so.58` по патентным причинам (`avcodec_find_decoder(H.264) == NULL`), из-за чего вне облачного кэша Steam `winedmo.so` подменяет все видеоролики и внутриигровые экраны в убежище на заглушку `blank.mkv` (цветные полосы).
+   - [setup.sh](setup.sh) автоматически устанавливает актуальный **GE-Proton** (`GloriousEggroll/proton-ge-custom` с проверкой SHA512) в `compatibilitytools.d`, а [run_pragmata.sh](run_pragmata.sh) автоматически предпочитает **GE-Proton** с полным нативным декодером H.264/HEVC/AAC (и подтягивает fallback-библиотеки кодеков Steam/SLR, если установлен только официальный Proton).
+4. **Неправильный выбор видеокарты в системах с двумя GPU** (например, GTX 1080 + GTX 1050):
    - Автоматически выбирает дискретную карту с наибольшим объёмом VRAM (или позволяет задать карту вручную через `PRAGMATA_GPU`).
-4. **Кириллица и пробелы в пути к игре (`Загрузки` → `Р—Р°РіСЂСѓР·РєРё`)**:
+5. **Кириллица и пробелы в пути к игре (`Загрузки` → `Р—Р°РіСЂСѓР·РєРё`)**:
    - REFramework под Wine с русской локалью портит не-ASCII пути и перестаёт видеть скрипты в `reframework/autorun/`.
    - Лаунчер автоматически маппит чистый ASCII-диск `G:` (`pfx/dosdevices/g:`) на папку игры и запускает `G:\PRAGMATA.exe`.
-5. **Зависание на логотипе CAPCOM (`REFramework is currently initializing...`)**:
+6. **Зависание на логотипе CAPCOM (`REFramework is currently initializing...`)**:
    - Старые сборки `dinput8.dll` (например, встроенные в сторонние Windows-трейнеры) уходят в цикл переподключения D3D12.
    - [setup.sh](setup.sh) автоматически скачивает свежий официальный **REFramework nightly** (`praydog/REFramework-nightly`) и выставляет `REFrameworkConfig_MenuOpen=false`, чтобы оверлей не перехватывал мышь/клавиатуру при старте.
-6. **Нерабочие глобальные хоткеи и конфликт фокуса Windows-трейнеров под Wayland**:
+7. **Нерабочие глобальные хоткеи и конфликт фокуса Windows-трейнеров под Wayland**:
    - Вместо внешнего Windows `.exe` под Wine используется **Lua-ядро внутри движка RE Engine** (`reframework/autorun/pragmata_linux_trainer.lua`) + **нативное Linux-окно на GTK4 / Libadwaita** (`pragmata_trainer_gtk.py`), синхронизированные через атомарный JSON IPC. Никаких прав `root` / `ptrace` и конфликтов фокуса с игрой.
 
 ---
@@ -29,7 +32,7 @@
 
 ### Вариант 1: Положить файлы прямо в папку с игрой (Drop-in)
 1. Скачайте архив репозитория (Code → Download ZIP) и распакуйте его содержимое в корневую папку **PRAGMATA** (туда, где лежит `PRAGMATA.exe`).
-2. Один раз выполните первичную настройку (скачает свежий `dinput8.dll` от REFramework и проверит зависимости):
+2. Один раз выполните первичную настройку (установит свежий **GE-Proton** для корректного видео, скачает актуальный `dinput8.dll` от REFramework и проверит зависимости):
    ```bash
    chmod +x setup.sh run_pragmata.sh run_pragmata_with_trainer.sh pragmata_trainer_gtk.py
    ./setup.sh
@@ -52,8 +55,8 @@ cd pragmata-linux-toolkit
 
 ## Требования
 
-- **Steam** (нативный, Snap или Flatpak) с установленным **Proton - Experimental** (или **GE-Proton** / Proton 9+).
-- `curl`, `unzip`, `python3`.
+- **Steam** (нативный, Snap или Flatpak). Рекомендуется **GE-Proton** (устанавливается автоматически через `./setup.sh`), также поддерживается официальный **Proton - Experimental** / Proton 9+.
+- `curl`, `unzip`, `tar`, `python3`.
 - Для нативного Linux-окна трейнера — **GTK4 + Libadwaita** (если их не ставить, игра и встроенное меню по клавише `Insert` всё равно будут работать):
   - **Ubuntu / Debian:** `sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1`
   - **Fedora:** `sudo dnf install python3-gobject gtk4 libadwaita`
@@ -83,6 +86,7 @@ cd pragmata-linux-toolkit
 - `PRAGMATA_NO_GAMEMODE=1` — отключить автоматический запуск через `gamemoderun` (включён по умолчанию, если установлен `gamemode`).
 - `PRAGMATA_DISABLE_WINE_DETECTION=1` — передать игре `/WineDetectionEnabled:False` (актуально для RTX-карт, если заблокированы Ray Tracing / Path Tracing; на GTX 10xx включать не нужно).
 - `./run_pragmata.sh --dry-run` — проверить автоопределение Steam, Proton, GPU и префикса без запуска игры.
+- `./setup.sh --force-proton` — обновить **GE-Proton** до последнего релиза.
 - `./setup.sh --force-reframework` — обновить `dinput8.dll` до самого свежего REFramework nightly.
 
 ### Почему настройки графики могут быть заблокированы в меню?
@@ -95,5 +99,5 @@ cd pragmata-linux-toolkit
 
 ## Примечание
 
-- Бинарный файл `dinput8.dll` (REFramework) не хранится в репозитории — `./setup.sh` скачивает его напрямую из официальных релизов [praydog/REFramework-nightly](https://github.com/praydog/REFramework-nightly/releases).
+- Бинарный файл `dinput8.dll` (REFramework) и архив **GE-Proton** не хранятся в репозитории — `./setup.sh` скачивает их напрямую из официальных релизов [praydog/REFramework-nightly](https://github.com/praydog/REFramework-nightly/releases) и [GloriousEggroll/proton-ge-custom](https://github.com/GloriousEggroll/proton-ge-custom/releases).
 - Трейнер предназначен исключительно для одиночной игры (single-player). Лицензия кода в репозитории: **MIT**.
