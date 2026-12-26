@@ -15,15 +15,18 @@
 3. **«Телевизионные» цветные полосы (SMPTE) на всех заставках, титульном экране и мониторах внутри игры**:
    - Официальный `Proton - Experimental` от Valve намеренно отключает декодирование H.264 в `libavcodec.so.58` по патентным причинам (`avcodec_find_decoder(H.264) == NULL`), из-за чего вне облачного кэша Steam `winedmo.so` подменяет все видеоролики и внутриигровые экраны в убежище на заглушку `blank.mkv` (цветные полосы).
    - [setup.sh](setup.sh) автоматически устанавливает актуальный **GE-Proton** (`GloriousEggroll/proton-ge-custom` с проверкой SHA512) в `compatibilitytools.d`, а [run_pragmata.sh](run_pragmata.sh) автоматически предпочитает **GE-Proton** с полным нативным декодером H.264/HEVC/AAC (и подтягивает fallback-библиотеки кодеков Steam/SLR, если установлен только официальный Proton).
-4. **Неправильный выбор видеокарты в системах с двумя GPU** (например, GTX 1080 + GTX 1050):
+4. **Зависание зацикленных видеофонов и внутриигровых мониторов на последнем кадре в GE-Proton 11**:
+   - В сборках **GE-Proton 11** патч `mfreadwrite` (`0002-mfreadwrite-make-source-reader-video-playback-resili.patch`) при окончании H.264-ролика (`MEEndOfStream`) на `MF_SOURCE_READER_ANY_STREAM` возвращает `stream_index = 0xfffffffe` вместо `0`. Движок RE Engine игнорирует такой индекс, поэтому фон главного меню (`ma1022_Movie`, 6 сек) и зацикленные экраны в убежище замирают на последнем кадре и нагружают поток бесконечным циклом `ReadSample`.
+   - Скрипт [`reframework/autorun/pragmata_movie_loop_fix.lua`](reframework/autorun/pragmata_movie_loop_fix.lua) отслеживает активные зацикленные `via.movie.Movie` через `via.movie.MovieManager` и перезапускает их (`reset()`) перед самым последним кадром — видеофоны и экраны крутятся бесконечно без зависания (при необходимости можно переключить в меню `Insert` → `Script Generated UI` → `PRAGMATA Movie Loop Fix`).
+5. **Неправильный выбор видеокарты в системах с двумя GPU** (например, GTX 1080 + GTX 1050):
    - Автоматически выбирает дискретную карту с наибольшим объёмом VRAM (или позволяет задать карту вручную через `PRAGMATA_GPU`).
-5. **Кириллица и пробелы в пути к игре (`Загрузки` → `Р—Р°РіСЂСѓР·РєРё`)**:
+6. **Кириллица и пробелы в пути к игре (`Загрузки` → `Р—Р°РіСЂСѓР·РєРё`)**:
    - REFramework под Wine с русской локалью портит не-ASCII пути и перестаёт видеть скрипты в `reframework/autorun/`.
    - Лаунчер автоматически маппит чистый ASCII-диск `G:` (`pfx/dosdevices/g:`) на папку игры и запускает `G:\PRAGMATA.exe`.
-6. **Зависание на логотипе CAPCOM (`REFramework is currently initializing...`)**:
+7. **Зависание на логотипе CAPCOM (`REFramework is currently initializing...`)**:
    - Старые сборки `dinput8.dll` (например, встроенные в сторонние Windows-трейнеры) уходят в цикл переподключения D3D12.
    - [setup.sh](setup.sh) автоматически скачивает свежий официальный **REFramework nightly** (`praydog/REFramework-nightly`) и выставляет `REFrameworkConfig_MenuOpen=false`, чтобы оверлей не перехватывал мышь/клавиатуру при старте.
-7. **Нерабочие глобальные хоткеи и конфликт фокуса Windows-трейнеров под Wayland**:
+8. **Нерабочие глобальные хоткеи и конфликт фокуса Windows-трейнеров под Wayland**:
    - Вместо внешнего Windows `.exe` под Wine используется **Lua-ядро внутри движка RE Engine** (`reframework/autorun/pragmata_linux_trainer.lua`) + **нативное Linux-окно на GTK4 / Libadwaita** (`pragmata_trainer_gtk.py`), синхронизированные через атомарный JSON IPC. Никаких прав `root` / `ptrace` и конфликтов фокуса с игрой.
 
 ---

@@ -26,7 +26,7 @@ cp -f "$SRC_DIR/run_pragmata.sh" "$TARGET_DIR/"
 cp -f "$SRC_DIR/run_pragmata_with_trainer.sh" "$TARGET_DIR/"
 cp -f "$SRC_DIR/setup.sh" "$TARGET_DIR/"
 cp -f "$SRC_DIR/pragmata_trainer_gtk.py" "$TARGET_DIR/"
-cp -f "$SRC_DIR/reframework/autorun/pragmata_linux_trainer.lua" "$TARGET_DIR/reframework/autorun/"
+cp -f "$SRC_DIR"/reframework/autorun/*.lua "$TARGET_DIR/reframework/autorun/"
 
 chmod +x "$TARGET_DIR/run_pragmata.sh" \
          "$TARGET_DIR/run_pragmata_with_trainer.sh" \
